@@ -1,4 +1,4 @@
-# Blueprint Protocol — Specification v3.5.1
+# Blueprint Protocol — Specification v3.6.0
 
 **Status:** Draft  
 **Published:** 2026-07-10  
@@ -94,7 +94,7 @@ file. The `.well-known/` path with root fallback is the only required deployment
 ## IDENTITY block
 ## SUMMARY block (optional — for humans and crawlers)
 ## AUTH block (or reference)
-## MCP block (full server declaration, with optional TRANSPORT and REQUIRED-SECRETS sub-blocks)
+## MCP block (full server declaration, with optional TRANSPORT and REQUIRED-SECRETS sub-blocks, or a reference)
 ## ACCESS block
 ## TIMING block (optional — real-world wait maximums)
 ```
@@ -188,6 +188,9 @@ If the app has an MCP server, append `[MCP]` to the app name on the first line:
 
 The `[MCP]` flag lets an agent confirm MCP availability from line one — before
 reading any other block. Apps without an MCP server omit the flag.
+
+The flag applies equally when the server is declared by reference (§8.6). It
+says that MCP is available, not which blueprint declares the server.
 
 ---
 
@@ -283,8 +286,8 @@ Using a reference means a change to shared auth requires updating one file, not 
 
 Fragment resolution: `#auth` designates the textual span from the line matching
 `^\s*##\s+AUTH\s*$` inclusive, until the next line matching `^\s*##\s+[A-Za-z]`
-(exclusive) or EOF. Other fragments MUST be ignored unless a future minor version
-assigns meaning.
+(exclusive) or EOF. The `#mcp` fragment is defined in §8.6. Other fragments MUST
+be ignored unless a future minor version assigns meaning.
 
 ---
 
@@ -292,7 +295,8 @@ assigns meaning.
 
 If an MCP server exists for this app, declare it here so agents and tools know
 how to connect before attempting to call any tool. This block is optional —
-omit it if no MCP server exists.
+omit it if no MCP server exists. When the server is shared with other apps and
+declared in another blueprint, reference that declaration instead (§8.6).
 
 ```
 ## MCP
@@ -343,6 +347,7 @@ attempt to execute exactly that and fail.
 ### TRANSPORT (streamable_http)
 url: <full URL of the MCP endpoint>
 auth: bearer ${<SECRET_NAME>}
+oauth: <URL of the server's OAuth protected resource metadata>
 ```
 
 **sse transport:**
@@ -351,6 +356,7 @@ auth: bearer ${<SECRET_NAME>}
 ### TRANSPORT (sse)
 url: <full URL of the SSE endpoint>
 auth: bearer ${<SECRET_NAME>}
+oauth: <URL of the server's OAuth protected resource metadata>
 ```
 
 Only declare transports that actually exist. `${VAR}` denotes a secret that
@@ -393,6 +399,39 @@ attempt. Before `requires:`, they were expressible only as prose in a `note:`
 that no tool could act on, which forced `preferred-transport` to carry a meaning
 it was never defined to have.
 
+#### Declaring OAuth
+
+`oauth:` is optional on `streamable_http` and `sse` transports. It declares that
+the server accepts OAuth sign-in as defined by the MCP authorization
+specification. Its value is the server's protected resource metadata URL
+(RFC 9728), the same URL the server returns in the `resource_metadata`
+parameter of its `401` `WWW-Authenticate` header.
+
+```
+### TRANSPORT (streamable_http)
+url: https://yourapp.com/mcp/
+auth: bearer ${YOURAPP_API_KEY}
+oauth: https://yourapp.com/.well-known/oauth-protected-resource
+```
+
+A transport MAY declare `auth:`, `oauth:`, or both. When both are declared they
+are alternatives, and either one is enough to connect.
+
+- An agent that does not already hold the `auth:` secret, and can put a sign-in
+  page in front of the person, SHOULD connect with OAuth.
+- On a transport that also declares `oauth:`, the `auth:` secret is not a
+  prerequisite. A tool that can complete OAuth MUST NOT require the user to
+  supply the secret first.
+- A transport that declares only `oauth:` needs no secret.
+
+Without this field, a key was the only way to connect that a blueprint could
+express. A server where a person connects by signing in, with no key to
+create, copy, or paste, was described to every agent as a server that requires
+a key, and an agent reading the blueprint would send the person to a settings
+page to make one. The sign-in path was discoverable only by connecting and
+receiving a `401`, which an agent that has already decided it needs a key does
+not do.
+
 #### Version References in install and args
 
 `install:` and transport `args` SHOULD reference a package index or registry
@@ -429,6 +468,9 @@ what the document describes.
 
 Declare every secret the server needs to operate. Tools use this to prompt
 users for credentials before attempting to launch or connect.
+
+A secret that is an alternative to OAuth on its transport (§8.1) is still
+declared here. It is required only by callers that connect with it.
 
 ```
 ### REQUIRED-SECRETS
@@ -526,7 +568,8 @@ A tool reading this block can:
 - Identify which secrets are needed and where to get them
 - Prompt the user for only the secrets that are missing
 
-Individual capability blocks reference the tool name only:
+Individual capability blocks reference the tool name only, adding `server-ref:`
+when the tool lives on a server declared in another blueprint (§8.6):
 
 ```
 ### MCP
@@ -563,6 +606,79 @@ The corollary for publishers is the more important half:
 This rule is what makes it safe for a capability file to stay short. A
 capability block that names a tool and stops is not underspecified — it is
 correctly deferring.
+
+### 8.6 Shared Servers
+
+Several apps can be served by one MCP server. A suite whose apps share one
+sign-in and one agent key is the common case. The server is declared once, in
+one blueprint, and the others point at it.
+
+#### Referencing a shared declaration
+
+```
+## MCP
+ref: https://api.yoursuite.com/.well-known/blueprint.txt#mcp
+```
+
+Fragment resolution: `#mcp` designates the textual span from the line matching
+`^\s*##\s+MCP\s*$` inclusive, until the next line matching `^\s*##\s+[A-Za-z]`
+(exclusive) or EOF, the same rule as `#auth` (§7). The span includes the
+block's `### TRANSPORT`, `### REQUIRED-SECRETS`, and `### CLIENT-CONFIGS`
+sub-blocks.
+
+- An `## MCP` block that carries `ref:` MUST contain nothing else. The
+  referenced block is the whole declaration, and agents MUST NOT merge lines
+  from the referencing block into it.
+- The referenced block MUST be an inline declaration. Agents MUST NOT follow a
+  reference found inside a referenced block.
+- If the reference cannot be fetched or resolved, agents MUST treat MCP as
+  unavailable for this blueprint and continue to the next ACCESS tier (§9).
+
+Put the declaration in the blueprint published with the server, so the one
+copy is maintained by whoever maintains the server.
+
+Before this reference existed, a suite on one server repeated the same `## MCP`
+block in every app's blueprint. Copies diverge with no error: every blueprint
+keeps serving a well-formed block, and an agent that enters the suite through
+the stale one is sent to a server the tools no longer live on. The no-merge
+rule closes the same gap from the other side. A reference that allows local
+additions is a partial copy, and it drifts the same way.
+
+#### Which server a capability uses
+
+A capability never carries an `## MCP` block of its own (§10). The server for
+the tool in its `### MCP` block is resolved in this order:
+
+1. If the `### MCP` block carries `server-ref:`, use the server that reference
+   resolves to.
+2. Otherwise, use the `## MCP` block of the blueprint the capability was read
+   from. For a Format B capability file, that is the blueprint whose index
+   linked the file.
+
+```
+### MCP
+server-ref: https://api.yoursuite.com/.well-known/blueprint.txt#mcp
+tool: create_invoice
+```
+
+`server-ref:` resolves exactly as an `## MCP` `ref:` does, with the same
+fragment and the same rules. If it cannot be resolved, MCP is unavailable for
+that capability only, and the agent continues to the capability's next tier
+(§9). It is a pointer to the declaration, not a copy of it, so it does not
+conflict with the rule that capability files do not repeat the MCP block.
+
+A capability file linked from more than one blueprint SHOULD carry
+`server-ref:`. Without it the file has no server of its own: its tool resolves
+to whichever server the linking blueprint declares, and two blueprints that
+declare different servers send the same call to two different places. No
+single publisher can detect that, because each blueprint is consistent on its
+own. The publisher of the file knows which server the tool is on, and a file
+that says so is correct whichever index the agent arrived from.
+
+`server-ref:` also lets one blueprint index tools on more than one server, for
+example while tools move from an app's own server to a shared one. The
+blueprint's `## MCP` block declares one server, and capability files whose
+tools are on another carry `server-ref:` to it.
 
 ---
 
@@ -649,6 +765,7 @@ constrained-by:
   - <capability-id>
 
 ### MCP
+server-ref: <blueprint URL>#mcp
 tool: <mcp-tool-name>
 
 ### API
@@ -880,7 +997,9 @@ not in the actor tag.
 - Each capability file MUST contain exactly one `## CAPABILITY:` block using
   Format A syntax
 - Capability files do NOT repeat IDENTITY, AUTH, or MCP blocks — those are
-  declared once in the root blueprint and apply to all capabilities
+  declared once in the root blueprint and apply to all capabilities. A
+  capability's `### MCP` block MAY name a server declared elsewhere with
+  `server-ref:` (§8.6); a pointer is not a repeated block
 - Agents MUST NOT fetch or attempt `human-only` capability files during task
   execution
 - `human-only` capability files MAY exist for human developer reference but
@@ -893,10 +1012,13 @@ not in the actor tag.
 
 #### Agent behaviour with Format B
 
-1. Read root blueprint — identify SUMMARY, AUTH, MCP, and CAPABILITIES index
+1. Read root blueprint — identify SUMMARY, AUTH, MCP, and CAPABILITIES index,
+   following `ref:` where AUTH or MCP is a reference
 2. Scan index for capabilities matching the task — filter out `human-only` entries
 3. Fetch only the capability file(s) relevant to the task
-4. Execute using the fetched capability's invocation blocks
+4. Execute using the fetched capability's invocation blocks. An MCP tool is
+   called on the server its `server-ref:` names, or on the root's server if it
+   names none (§8.6)
 
 An agent handling a PWA icon generation task fetches `generate-icon-set.txt`
 only. It never loads `edit-image.txt` or `purchase-credits.txt`.
