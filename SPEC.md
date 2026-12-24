@@ -1,4 +1,4 @@
-# Blueprint Protocol — Specification v3.6.0
+# Blueprint Protocol — Specification v3.7.0
 
 **Status:** Draft  
 **Published:** 2026-07-10  
@@ -171,17 +171,42 @@ Where cross-cutting information belongs instead:
 ```
 # BLUEPRINT: <App Name>
 # Version: <semver>
+# Protocol: <semver>
 # URL: <canonical app URL>
 # Updated: <YYYY-MM-DD>
 ```
 
-All four fields are required.
+`# BLUEPRINT`, `# Version`, `# URL`, and `# Updated` are required.
+`# Protocol` is optional, and publishers SHOULD include it.
+
+| Field | Meaning |
+|-------|---------|
+| `# Version` | This document's own version. The publisher bumps it when the document changes, on whatever scheme suits them. It says nothing about which version of this specification the document follows. |
+| `# Protocol` | The version of this specification the document follows. Agents use its MAJOR for the compatibility check in §17 and §18. |
+| `# Updated` | The date the document's content last changed. It MUST NOT be the date the file was served or regenerated with unchanged content. A blueprint generated on each request takes this date from its source, such as the last change to the tool registry it is built from. |
+
+When `# Protocol` is absent, agents MUST NOT read `# Version` as a protocol
+version. They treat the protocol version as unknown and skip the major-version
+check.
+
+Earlier versions of this section did not say what `# Version` versioned, so
+the field carried two meanings in the wild. Some publishers bumped it with
+their content, reaching 4.x, while others stamped this specification's version
+into it. Read as a protocol version, a content version of 4.0.0 obliges a
+conforming 3.x agent to warn before every step of a document it can read
+perfectly well. The separate field ends the ambiguity, and leaving content
+versions alone means no existing blueprint has to renumber.
+
+The same reasoning applies to `# Updated`. A date stamped when the file is
+served changes on every request, and an agent comparing it against a cached
+copy concludes that a document changed when it did not.
 
 If the app has an MCP server, append `[MCP]` to the app name on the first line:
 
 ```
 # BLUEPRINT: Imagcon [MCP]
 # Version: 3.0.0
+# Protocol: 3.7.0
 # URL: https://imagcon.app
 # Updated: 2026-05-15
 ```
@@ -584,9 +609,9 @@ an OpenAPI operation — precedence is divided:
 - The **referenced interface** is normative for its own schema: parameter
   names, types, required flags, and response shape.
 - The **blueprint** is normative for protocol metadata defined by this
-  specification: `actor`, `scope`, `auth-required`, `permissions`, `retrieval`,
-  `next-step`, and the ACCESS hierarchy. A referenced interface does not
-  declare these and cannot override them.
+  specification: `actor`, `scope`, `auth-required`, `permissions`, `effects`,
+  `asks-first`, `retrieval`, `next-step`, and the ACCESS hierarchy. A
+  referenced interface does not declare these and cannot override them.
 
 If the blueprint and the referenced interface disagree about the interface
 itself, the interface takes precedence. Agents MUST resolve such a disagreement
@@ -761,6 +786,9 @@ auth-required: <true | false>
 scope: <read-only | form-submit | file-download | account-modify | financial-transaction | destructive>
 permissions:
   - <resource>: <read | write | delete>
+effects:
+  - <share | record-money | move-money | delete | settings | none>
+asks-first: <always | never | method tokens>
 constrained-by:
   - <capability-id>
 
@@ -1219,6 +1247,100 @@ Scope declares the highest-risk operation a capability performs. Agents MUST NOT
 
 Use `financial-transaction` for any capability that initiates a payment or purchase — including in-app credit purchases. Do not invent scope values outside this list.
 
+### 14.1 Effects
+
+`effects` is an optional list naming what a capability does that reaches
+beyond its own form. Scope is one value for the highest risk; `effects` names
+each kind of consequence, so that two capabilities with the same consequence
+can be recognised as the same thing whatever they are called.
+
+```
+effects:
+  - share
+  - record-money
+```
+
+| Effect | Meaning |
+|--------|---------|
+| `share` | Sends content to anyone outside the account, or makes it reachable by them: email, message, a webhook to another party, a public or unlisted link |
+| `record-money` | Creates, changes, or removes a record of money, such as a payment received, an expense, or a journal entry. No funds move. |
+| `move-money` | Moves funds or commits the account to a charge |
+| `delete` | Removes data, including moving it to a bin it can be restored from for a time |
+| `settings` | Changes how the account or app behaves: settings, preferences, roles, connected access |
+| `none` | None of the above |
+
+- `effects` does not replace `scope`. A capability with `move-money` MUST
+  declare `scope: financial-transaction`. A capability with `delete` MUST
+  declare `scope: destructive`, or `financial-transaction` if it also moves
+  money.
+- Absent `effects` means the publisher has not said. Agents MUST NOT read an
+  absent field as `none`.
+- `none` MUST NOT be combined with another value.
+- Do not invent effect values outside this list.
+
+Scope could not express that two capabilities have the same consequence. In
+one live implementation, sharing an invoice by email waited for the owner's
+approval, while sharing the same invoice by link went out at once and marked
+it sent. Both capabilities declared `scope: form-submit`, which is accurate
+and hides the problem: nothing in the blueprint showed that both reach a
+customer. With `effects`, both declare `share`, and §14.2 requires them to
+carry the same gate.
+
+`share` covers links as well as messages on purpose. Making something
+reachable by link and sending it are different mechanisms with the same
+consequence, and a gate drawn between them is the gap above.
+
+### 14.2 Approval Gates
+
+`asks-first` declares that an agent may invoke a capability, but the call
+waits for a person's approval before it takes effect.
+
+```
+asks-first: oauth
+```
+
+| Value | Meaning |
+|-------|---------|
+| `always` | Every agent call waits for approval |
+| `never` | No agent call waits for approval |
+| one or more §7 `method` tokens, comma-separated | Calls made over a connection authenticated by a listed method wait; calls over other methods do not. `oauth` matches every OAuth sign-in, including `oauth-google`, `oauth-github`, and `oauth-microsoft`. |
+
+The method list exists because the same capability is often gated by how the
+agent connected. A connection a person approved by signing in may ask first
+before recording a payment, while an API key the account owner made themselves
+does not. Without the list, that difference could only be written as prose.
+
+`asks-first` is distinct from the `human-only` actor (§10). A `human-only`
+capability is one an agent MUST NOT attempt at all. An `asks-first`
+capability is one an agent may start, and a person finishes by approving it.
+
+The server enforces the gate; this field declares it so an agent can know
+before calling. Agents:
+
+- MUST NOT treat a call that is waiting for approval as completed, and MUST
+  tell the person it is waiting.
+- MUST NOT approve the request themselves.
+- MUST NOT invoke a different capability with the same effects to get a
+  result the gate held back.
+
+`asks-first` does not change the scope rule above. An agent still confirms
+with the user before a `financial-transaction` or `destructive` capability,
+whether or not the server also asks.
+
+**Gates follow effects.** Within one blueprint, including the capability files
+its index links, a gate MUST NOT be looser for a capability than for another
+whose effects it includes:
+
+> If every effect of capability B is also an effect of capability A, then A's
+> `asks-first` MUST cover every connection that B's covers.
+
+`always` covers every connection, a method list covers the methods it names,
+and `never` covers none. Two capabilities with the same effects therefore
+carry the same gate, and a new capability that reaches an existing effect
+inherits that effect's gate. The rule applies only between capabilities that
+both declare `effects` and `asks-first`. It is stated so a linter can check it
+across an index without judging what any capability does.
+
 ---
 
 ## 15. Permission Values
@@ -1279,8 +1401,10 @@ Do not invent resource tokens outside this list.
   invalidate unrelated capabilities in the same document.
 - Unknown `VERIFY` predicates SHOULD fail closed: abort the flow and surface
   the unrecognised condition to the user rather than silently continuing.
-- On major version incompatibility (agent's supported major < document major),
-  agents MUST warn the user before executing any steps.
+- On major version incompatibility (agent's supported major < the MAJOR of the
+  document's `# Protocol` field), agents MUST warn the user before executing any
+  steps. A document without `# Protocol` has no declared protocol version, and
+  this check does not apply (§4).
 
 ---
 
@@ -1292,7 +1416,10 @@ Blueprint follows [Semantic Versioning](https://semver.org/).
 - **MINOR** — new optional fields or new verbs added
 - **PATCH** — clarifications and corrections
 
-Agents encountering a major version higher than their supported version MUST warn the user before executing any flow.
+These rules version this specification. A document declares which version it
+follows in its `# Protocol` header field (§4), not in `# Version`.
+
+Agents encountering a `# Protocol` major version higher than their supported version MUST warn the user before executing any flow.
 
 ---
 
