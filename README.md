@@ -45,7 +45,7 @@ This is all you need to get started (Format A — small app, everything inline):
 ```
 # BLUEPRINT: Habit Tracker
 # Version: 1.0.0
-# Protocol: 3.7.0
+# Protocol: 3.8.0
 # URL: https://yourhabittracker.app
 # Updated: 2026-12-24
 
@@ -171,7 +171,7 @@ I built this by thinking out loud with AI — Claude and Gemini were my collabor
 
 ## Status
 
-**Version: 3.7.0 — Draft**
+**Version: 3.8.0 — Draft**
 
 This is an open standard. Use it, fork it, extend it.  
 If you build something with it, open a PR to add your example.
