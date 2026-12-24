@@ -170,7 +170,7 @@ Where cross-cutting information belongs instead:
 
 ```
 # BLUEPRINT: <App Name>
-# Version: <semver>
+# Version: <version>
 # Protocol: <semver>
 # URL: <canonical app URL>
 # Updated: <YYYY-MM-DD>
@@ -1267,7 +1267,7 @@ effects:
 | `move-money` | Moves funds or commits the account to a charge |
 | `delete` | Removes data, including moving it to a bin it can be restored from for a time |
 | `settings` | Changes how the account or app behaves: settings, preferences, roles, connected access |
-| `none` | None of the above |
+| `none` | Has none of the effects above |
 
 - `effects` does not replace `scope`. A capability with `move-money` MUST
   declare `scope: financial-transaction`. A capability with `delete` MUST
@@ -1303,7 +1303,7 @@ asks-first: oauth
 |-------|---------|
 | `always` | Every agent call waits for approval |
 | `never` | No agent call waits for approval |
-| one or more §7 `method` tokens, comma-separated | Calls made over a connection authenticated by a listed method wait; calls over other methods do not. `oauth` matches every OAuth sign-in, including `oauth-google`, `oauth-github`, and `oauth-microsoft`. |
+| one or more §7 `method` tokens, comma-separated | Calls made over a connection authenticated by a listed method wait; calls over other methods do not. `oauth` matches every OAuth sign-in, including `oauth-google`, `oauth-github`, and `oauth-microsoft`. The §7 token `none` is not allowed here; write `never` for no gate. |
 
 The method list exists because the same capability is often gated by how the
 agent connected. A connection a person approved by signing in may ask first
@@ -1338,8 +1338,14 @@ whose effects it includes:
 and `never` covers none. Two capabilities with the same effects therefore
 carry the same gate, and a new capability that reaches an existing effect
 inherits that effect's gate. The rule applies only between capabilities that
-both declare `effects` and `asks-first`. It is stated so a linter can check it
-across an index without judging what any capability does.
+both declare `asks-first` and both declare `effects` other than `none`. It is
+stated so a linter can check it across an index without judging what any
+capability does.
+
+`none` is excluded because it is a declaration that no listed effect applies,
+not an effect. Without the exclusion, every `none` capability would have to
+share one gate, and a capability gated for a reason outside the list, such as
+starting an expensive job, would force the same gate onto every read.
 
 ---
 
