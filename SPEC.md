@@ -783,7 +783,7 @@ output:
     description: <what the agent gets back>
 next-step: <what the caller must do with the output to finish the task>
 auth-required: <true | false>
-scope: <read-only | form-submit | file-download | account-modify | financial-transaction | destructive>
+scope: <read-only | form-submit | file-download | edit | account-modify | financial-transaction | destructive>
 permissions:
   - <resource>: <read | write | delete>
 effects:
