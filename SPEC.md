@@ -1,4 +1,4 @@
-# Blueprint Protocol — Specification v3.7.0
+# Blueprint Protocol — Specification v3.8.0
 
 **Status:** Draft  
 **Published:** 2026-07-10  
@@ -206,7 +206,7 @@ If the app has an MCP server, append `[MCP]` to the app name on the first line:
 ```
 # BLUEPRINT: Imagcon [MCP]
 # Version: 3.0.0
-# Protocol: 3.7.0
+# Protocol: 3.8.0
 # URL: https://imagcon.app
 # Updated: 2026-05-15
 ```
@@ -610,7 +610,7 @@ an OpenAPI operation — precedence is divided:
   names, types, required flags, and response shape.
 - The **blueprint** is normative for protocol metadata defined by this
   specification: `actor`, `scope`, `auth-required`, `permissions`, `effects`,
-  `asks-first`, `retrieval`, `next-step`, and the ACCESS hierarchy. A
+  `asks-first`, `refused-for`, `retrieval`, `next-step`, and the ACCESS hierarchy. A
   referenced interface does not declare these and cannot override them.
 
 If the blueprint and the referenced interface disagree about the interface
@@ -789,6 +789,7 @@ permissions:
 effects:
   - <share | record-money | move-money | delete | settings | none>
 asks-first: <always | never | method tokens>
+refused-for: <method tokens>
 constrained-by:
   - <capability-id>
 
@@ -1273,6 +1274,10 @@ effects:
   declare `scope: financial-transaction`. A capability with `delete` MUST
   declare `scope: destructive`, or `financial-transaction` if it also moves
   money.
+- These requirements run one way. `scope: destructive` does not require a
+  `delete` effect: a capability that permanently changes data but keeps the
+  record, such as voiding an invoice, declares the effects it does have, for
+  example `record-money`, with `scope: destructive`.
 - Absent `effects` means the publisher has not said. Agents MUST NOT read an
   absent field as `none`.
 - `none` MUST NOT be combined with another value.
@@ -1314,6 +1319,14 @@ does not. Without the list, that difference could only be written as prose.
 capability is one an agent MUST NOT attempt at all. An `asks-first`
 capability is one an agent may start, and a person finishes by approving it.
 
+`asks-first` declares the gate that a new connection meets with default
+permissions under the account's default settings. Many gates also depend on
+who the caller is or on settings the account can change: a business may let
+shares go out without approval, or a member with full access may run what a
+new connection waits for. The publisher declares the default; the server's
+answer at call time decides. An agent MUST be prepared for any call to wait
+for approval, whatever `asks-first` declares, including `never`.
+
 The server enforces the gate; this field declares it so an agent can know
 before calling. Agents:
 
@@ -1332,12 +1345,19 @@ its index links, a gate MUST NOT be looser for a capability than for another
 whose effects it includes:
 
 > If every effect of capability B is also an effect of capability A, then A's
-> `asks-first` MUST cover every connection that B's covers.
+> gate MUST cover every connection that B's covers.
 
 `always` covers every connection, a method list covers the methods it names,
-and `never` covers none. Two capabilities with the same effects therefore
-carry the same gate, and a new capability that reaches an existing effect
-inherits that effect's gate. The rule applies only between capabilities that
+and `never` covers none. A connection a capability refuses (§14.3) also counts
+as covered, because refusing a call is stricter than asking before it: a
+capability covers the methods in its `asks-first` and its `refused-for`
+together. Two capabilities with the same effects therefore cover the same
+connections, and a new capability that reaches an existing effect covers at
+least what that effect's other capabilities cover. The rule checks that no
+connection reaches an effect without a person when another capability holds
+that effect back over the same connection; it does not require a connection
+refused by one capability to be refused, rather than asked, by another. The
+rule applies only between capabilities that
 both declare `asks-first` and both declare `effects` other than `none`. It is
 stated so a linter can check it across an index without judging what any
 capability does.
@@ -1346,6 +1366,47 @@ capability does.
 not an effect. Without the exclusion, every `none` capability would have to
 share one gate, and a capability gated for a reason outside the list, such as
 starting an expensive job, would force the same gate onto every read.
+
+A capability that does not declare `asks-first` is outside the rule, because
+an absent field means the publisher has not said. Linters SHOULD report each
+capability that declares `effects` other than `none` but no `asks-first`, so
+that leaving the field out is visible rather than a way past the rule.
+
+### 14.3 Refused Connections
+
+`refused-for` declares the connections over which the server refuses a
+capability outright: the call neither runs nor waits for approval.
+
+```
+asks-first: never
+refused-for: oauth
+```
+
+This capability is refused over any OAuth sign-in and runs without approval
+over every other connection. The value is one or more §7 `method` tokens, comma-separated, matched as in
+`asks-first`: `oauth` matches every OAuth sign-in. The §7 token `none` is not
+allowed. Absent `refused-for` means the publisher has not said which
+connections, if any, are refused.
+
+A connection MUST NOT be matched by both `asks-first` and `refused-for` on the
+same capability (expand `oauth` to every OAuth method before comparing, so
+`asks-first: oauth` with `refused-for: oauth-google` is not allowed), and `refused-for` MUST NOT be combined with `asks-first: always`.
+A capability refused over every method an agent could use is better declared
+with the `human-only` actor (§10).
+
+Like `asks-first`, `refused-for` declares the default for a new connection
+under default settings; the server's answer at call time decides. Agents
+SHOULD NOT call a capability over a connection it declares refused. A refusal
+from the server is final: agents MUST NOT retry it over the same connection,
+and MUST NOT invoke a different capability with the same effects to get the
+result the refusal withheld. When the person wants the action done, the agent
+tells them it needs a different connection or must be done by a person.
+
+`asks-first` alone could not express this. `never` would claim the call runs
+freely, and leaving `asks-first` out says nothing at all. A connection that a
+person approved by signing in is commonly refused settings changes, voids,
+and changes to who can do what, while an API key the owner made is allowed
+them.
 
 ---
 
