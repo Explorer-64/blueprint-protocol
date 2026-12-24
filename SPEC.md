@@ -1345,14 +1345,19 @@ its index links, a gate MUST NOT be looser for a capability than for another
 whose effects it includes:
 
 > If every effect of capability B is also an effect of capability A, then A's
-> `asks-first` MUST cover every connection that B's covers.
+> gate MUST cover every connection that B's covers.
 
 `always` covers every connection, a method list covers the methods it names,
 and `never` covers none. A connection a capability refuses (§14.3) also counts
 as covered, because refusing a call is stricter than asking before it: a
 capability covers the methods in its `asks-first` and its `refused-for`
-together. Two capabilities with the same effects therefore carry the same gate, and a new capability that reaches an existing effect
-inherits that effect's gate. The rule applies only between capabilities that
+together. Two capabilities with the same effects therefore cover the same
+connections, and a new capability that reaches an existing effect covers at
+least what that effect's other capabilities cover. The rule checks that no
+connection reaches an effect without a person when another capability holds
+that effect back over the same connection; it does not require a connection
+refused by one capability to be refused, rather than asked, by another. The
+rule applies only between capabilities that
 both declare `asks-first` and both declare `effects` other than `none`. It is
 stated so a linter can check it across an index without judging what any
 capability does.
@@ -1383,8 +1388,9 @@ over every other connection. The value is one or more §7 `method` tokens, comma
 allowed. Absent `refused-for` means the publisher has not said which
 connections, if any, are refused.
 
-A method MUST NOT appear in both `asks-first` and `refused-for` on the same
-capability, and `refused-for` MUST NOT be combined with `asks-first: always`.
+A connection MUST NOT be matched by both `asks-first` and `refused-for` on the
+same capability (expand `oauth` to every OAuth method before comparing, so
+`asks-first: oauth` with `refused-for: oauth-google` is not allowed), and `refused-for` MUST NOT be combined with `asks-first: always`.
 A capability refused over every method an agent could use is better declared
 with the `human-only` actor (§10).
 
